@@ -22,6 +22,7 @@ struct DiffToken {
     enum Type { Same, Removed, Added };
     Type type = Same;
     std::string text;
+    std::string display_label;
 };
 
  
@@ -81,6 +82,7 @@ private:
     ModelDownloader m_downloader;
 
     std::vector<std::string> m_available_models;
+    std::vector<const char*> m_available_model_ptrs;
     int m_selected_model_idx = 0;
 
     char m_doc_path_buf[512] = "";
@@ -114,6 +116,8 @@ private:
     double m_last_word_count_time{ 0.0 };
     bool m_was_generating{ false };
     bool m_was_loading_model{ false };
+    int m_last_theme_mode{ -1 };
+    bool m_reset_output_scroll{ false };
 
     std::vector<const char*> m_active_lang_ptrs;
     int m_in_lang_idx = 0;

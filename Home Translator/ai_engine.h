@@ -117,6 +117,12 @@ private:
     static bool stream_callback_v2(const char* piece, size_t len, void* user_data);
     static std::string sanitize_thinking_output(const std::string& input);
     static std::vector<std::string> split_into_chunks(const std::string& text, size_t max_chunk_chars = 3800);
+    static void split_into_chunks_with_seps(
+        const std::string& text,
+        size_t max_chunk_chars,
+        std::vector<std::string>& out_chunks,
+        std::vector<std::string>& out_seps
+    );
     static std::vector<std::pair<std::string, std::string>> parse_glossary(const std::string& raw_glossary);
     static uint64_t fnv1a_64(const std::string& data);
     static bool validate_gguf_file(const std::string& model_path, uint64_t& out_file_size, std::string& out_error);

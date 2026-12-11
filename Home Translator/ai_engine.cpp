@@ -389,7 +389,7 @@ void AIEngine::configure_task_sampler(const AIEngineOptions& opts) {
         params.top_p = 1.0f;
         params.top_k = 0;
         params.min_p = 0.0f;
-        params.repeat_penalty = 1.12f;
+        params.repeat_penalty = 1.04f;
     }
     else {
         params.temperature = opts.is_retry ? 0.40f : 0.60f;
@@ -435,12 +435,18 @@ std::string AIEngine::build_system_prompt(
     const std::vector<std::pair<std::string, std::string>>& glossary
 ) const {
     std::string prompt;
+    prompt.reserve(1024);
 
     switch (opts.mode) {
     case AITaskMode::AutoCorrect:
-        prompt = "You are an expert orthography, grammar, typography, and typo corrector for " + opts.input_lang + ". "
-            "Fix all spelling, grammatical, syntactic, typo, and typographical errors in the provided " + opts.input_lang + " text "
-            "while strictly preserving original style and meaning.";
+        prompt = "You are a strict spelling and typo corrector for " + opts.input_lang + ". "
+            "Read the complete text carefully and correct ONLY actual spelling mistakes and obvious typographical errors. "
+            "STRICT RULES:\n"
+            "1. Do NOT rewrite sentences, rephrase, or improve writing style.\n"
+            "2. Do NOT change sentence structure, word order, or the author's tone.\n"
+            "3. Do NOT replace words with synonyms.\n"
+            "4. Preserve all original meaning, punctuation, capitalization, formatting, paragraph breaks, numbers, symbols, and wording unless a spelling/typo fix is strictly necessary.\n"
+            "5. If the text already has no spelling mistakes or typos, return it completely unchanged, character for character.";
         break;
 
     case AITaskMode::FormatLayout:
@@ -485,17 +491,29 @@ std::string AIEngine::build_system_prompt(
     case AITaskMode::Translate:
     default:
         if (opts.input_lang == opts.output_lang) {
-            prompt = "You are an expert orthography, grammar, and typo corrector for " + opts.input_lang + ". "
-                "Fix all errors while strictly preserving original meaning.";
+            prompt = "You are a strict spelling and typo corrector for " + opts.input_lang + ". "
+                "Correct ONLY actual spelling mistakes and obvious typographical errors while preserving original wording, punctuation, structure, and meaning verbatim. "
+                "If the text is already correct, return it unchanged.";
         }
         else if (opts.auto_correct_typos) {
-            prompt = "You are an expert translator from " + opts.input_lang + " to " + opts.output_lang + ". "
-                "Translate the provided " + opts.input_lang + " text accurately into natural, fluent " + opts.output_lang + ". "
-                "Automatically detect and rectify any typos or grammatical flaws present in the source text.";
+            prompt = "You are a high-precision, faithful translator from " + opts.input_lang + " to " + opts.output_lang + ". "
+                "Translate the complete " + opts.input_lang + " text as faithfully and accurately as possible into natural " + opts.output_lang + ". "
+                "STRICT FIDELITY RULES:\n"
+                "1. Preserve the original meaning, intent, context, tone, and technical terminology.\n"
+                "2. Do NOT summarize, paraphrase unnecessarily, simplify, or invent information.\n"
+                "3. Do NOT omit any words, sentences, punctuation, numbers, symbols, or details.\n"
+                "4. Preserve original formatting, paragraph breaks, and structure.\n"
+                "5. Interpret obvious source typos according to their clear intended meaning without altering or omitting any content.";
         }
         else {
-            prompt = "You are a direct, faithful translator from " + opts.input_lang + " to " + opts.output_lang + ". "
-                "Translate directly into " + opts.output_lang + ". BYPASS typo correction: preserve literal tone, slang, and informalities.";
+            prompt = "You are a direct, maximally faithful translator from " + opts.input_lang + " to " + opts.output_lang + ". "
+                "Translate the complete " + opts.input_lang + " text directly into " + opts.output_lang + " as faithfully and accurately as possible. "
+                "STRICT FIDELITY RULES:\n"
+                "1. Preserve the original meaning, intent, context, tone, slang, informalities, and technical terminology.\n"
+                "2. Do NOT summarize, paraphrase unnecessarily, simplify, or invent information.\n"
+                "3. Do NOT omit any words, sentences, punctuation, numbers, symbols, or details.\n"
+                "4. Preserve original formatting, paragraph breaks, and structure.\n"
+                "5. BYPASS typo correction unless required for comprehension.";
         }
         break;
     }
@@ -536,6 +554,12 @@ std::string AIEngine::build_system_prompt(
     }
     else if (opts.mode == AITaskMode::Chat) {
         // Chat mode: Let the AI respond naturally and conversationally!
+    }
+    else if (opts.mode == AITaskMode::AutoCorrect) {
+        prompt += "\n\nOutput ONLY the corrected text without introductory remarks, markdown commentary, explanations, or quotes.";
+    }
+    else if (opts.mode == AITaskMode::FormatLayout) {
+        prompt += "\n\nOutput ONLY the formatted text without introductory remarks, markdown commentary, explanations, or quotes.";
     }
     else {
         prompt += "\n\nOutput ONLY the final translation without introductory remarks, markdown commentary, explanations, or quotes.";
@@ -608,6 +632,90 @@ std::string AIEngine::sanitize_thinking_output(const std::string& input) {
     }
 
     return out;
+}
+
+void AIEngine::split_into_chunks_with_seps(
+    const std::string& text,
+    size_t max_chunk_chars,
+    std::vector<std::string>& out_chunks,
+    std::vector<std::string>& out_seps
+) {
+    out_chunks.clear();
+    out_seps.clear();
+    if (text.empty()) return;
+
+    // Delegate EPUB [E#] marker text to split_into_chunks and use "\n\n" separators
+    size_t first_marker = text.find("[E");
+    if (first_marker != std::string::npos && first_marker + 2 < text.size() && std::isdigit(static_cast<unsigned char>(text[first_marker + 2]))) {
+        out_chunks = split_into_chunks(text, max_chunk_chars);
+        out_seps.assign(out_chunks.size(), "\n\n");
+        if (!out_seps.empty()) out_seps.back().clear();
+        return;
+    }
+
+    if (text.size() <= max_chunk_chars) {
+        out_chunks.push_back(text);
+        out_seps.emplace_back();
+        return;
+    }
+
+    size_t start = 0;
+    const size_t total_len = text.size();
+
+    while (start < total_len) {
+        if (start + max_chunk_chars >= total_len) {
+            out_chunks.push_back(text.substr(start));
+            out_seps.emplace_back();
+            break;
+        }
+
+        size_t target = start + max_chunk_chars;
+
+        size_t pos = text.rfind("\n\n", target);
+        if (pos == std::string::npos || pos <= start) {
+            pos = text.rfind("\n", target);
+        }
+        if (pos == std::string::npos || pos <= start) {
+            pos = text.rfind(". ", target);
+            if (pos != std::string::npos && pos > start) {
+                pos += 1;
+            }
+        }
+        if (pos == std::string::npos || pos <= start) {
+            pos = text.rfind(" ", target);
+        }
+
+        size_t sep_start = pos;
+        size_t sep_end = pos;
+
+        if (pos == std::string::npos || pos <= start) {
+            pos = target;
+            while (pos > start && (static_cast<unsigned char>(text[pos]) & 0xC0) == 0x80) {
+                --pos;
+            }
+            if (pos <= start) {
+                pos = std::min(start + max_chunk_chars, total_len);
+                while (pos < total_len && (static_cast<unsigned char>(text[pos]) & 0xC0) == 0x80) {
+                    ++pos;
+                }
+            }
+            sep_start = pos;
+            sep_end = pos;
+        }
+        else {
+            while (sep_start > start && (static_cast<unsigned char>(text[sep_start]) & 0xC0) == 0x80) {
+                --sep_start;
+            }
+            sep_end = sep_start;
+            while (sep_end < total_len && (text[sep_end] == '\n' || text[sep_end] == '\r' || text[sep_end] == ' ')) {
+                sep_end += 1;
+            }
+        }
+
+        out_chunks.push_back(text.substr(start, sep_start - start));
+        out_seps.push_back(text.substr(sep_start, sep_end - sep_start));
+        start = sep_end;
+    }
 }
 
 std::vector<std::string> AIEngine::split_into_chunks(const std::string& text, size_t max_chunk_chars) {
@@ -919,6 +1027,7 @@ void AIEngine::task_thread_proc(std::string input_text, AIEngineOptions opts) {
             }
 
             std::string loaded_model = get_loaded_model_path();
+            const auto glossary = parse_glossary(opts.glossary_raw);
             std::string cumulative_translated_summary;
             bool epub_had_error = false;
 
@@ -938,8 +1047,6 @@ void AIEngine::task_thread_proc(std::string input_text, AIEngineOptions opts) {
                 if (!EpubProcessor::extract_single_file_segments(full_path_utf8, segments, skeleton_xml, prompt_text)) {
                     continue;
                 }
-
-                auto glossary = parse_glossary(opts.glossary_raw);
 
                 uint32_t active_ctx = m_active_ctx.load(std::memory_order_relaxed);
                 size_t auto_chunk_chars = std::clamp<size_t>((static_cast<size_t>(active_ctx) * 60) / 100, 1200, 2800);
@@ -1060,7 +1167,9 @@ void AIEngine::task_thread_proc(std::string input_text, AIEngineOptions opts) {
         size_t auto_chunk_chars = std::clamp<size_t>((static_cast<size_t>(active_ctx) * 60) / 100, 1200, 2800);
         int32_t auto_max_tokens = static_cast<int32_t>(std::clamp<uint32_t>(active_ctx / 2, 1024, 4096));
 
-        std::vector<std::string> chunks = split_into_chunks(input_text, auto_chunk_chars);
+        std::vector<std::string> chunks;
+        std::vector<std::string> chunk_seps;
+        split_into_chunks_with_seps(input_text, auto_chunk_chars, chunks, chunk_seps);
         auto glossary = parse_glossary(opts.glossary_raw);
 
         {
@@ -1112,7 +1221,10 @@ void AIEngine::task_thread_proc(std::string input_text, AIEngineOptions opts) {
                         }
                         else {
                             m_output_buffer.append(cached_translation);
-                            if (i + 1 < chunks.size()) m_output_buffer.append("\n\n");
+                            if (i + 1 < chunks.size()) {
+                                const std::string& sep = (i < chunk_seps.size() && !chunk_seps[i].empty()) ? chunk_seps[i] : std::string("\n\n");
+                                m_output_buffer.append(sep);
+                            }
                         }
                         m_output_dirty = true;
                         m_output_revision++;
@@ -1186,7 +1298,8 @@ void AIEngine::task_thread_proc(std::string input_text, AIEngineOptions opts) {
                     m_output_revision++;
                 }
                 else if (i + 1 < chunks.size()) {
-                    m_output_buffer.append("\n\n");
+                    const std::string& sep = (i < chunk_seps.size() && !chunk_seps[i].empty()) ? chunk_seps[i] : std::string("\n\n");
+                    m_output_buffer.append(sep);
                     m_output_dirty = true;
                     m_output_revision++;
                 }
@@ -1324,19 +1437,20 @@ std::string AIEngine::get_memory_info() const {
     double model_gb = static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0);
     double kv_mb = static_cast<double>(ctx) * 0.035;
 
-    std::ostringstream oss;
-    oss << std::fixed << std::setprecision(2);
-    if (bytes >= 1024 * 1024 * 1024) {
-        oss << "Model VRAM/RAM: " << model_gb << " GB";
+    char buf[256];
+    if (bytes >= 1024ULL * 1024ULL * 1024ULL) {
+        std::snprintf(buf, sizeof(buf), "Model VRAM/RAM: %.2f GB | Context Cache: %u tokens (~%d MB)",
+            model_gb, ctx, static_cast<int>(kv_mb));
     }
     else if (bytes > 0) {
-        oss << "Model VRAM/RAM: " << (bytes / (1024.0 * 1024.0)) << " MB";
+        std::snprintf(buf, sizeof(buf), "Model VRAM/RAM: %.2f MB | Context Cache: %u tokens (~%d MB)",
+            static_cast<double>(bytes) / (1024.0 * 1024.0), ctx, static_cast<int>(kv_mb));
     }
     else {
-        oss << "Model VRAM/RAM: Active";
+        std::snprintf(buf, sizeof(buf), "Model VRAM/RAM: Active | Context Cache: %u tokens (~%d MB)",
+            ctx, static_cast<int>(kv_mb));
     }
-    oss << " | Context Cache: " << ctx << " tokens (~" << static_cast<int>(kv_mb) << " MB)";
-    return oss.str();
+    return std::string(buf);
 }
 
 std::string AIEngine::get_hardware_info() const {
@@ -1355,8 +1469,6 @@ std::string AIEngine::get_loaded_model_path() const {
 
 bool AIEngine::get_output_text_if_dirty(std::string& out_text, uint64_t& inout_rev) {
     bool is_q3 = m_is_qwen3.load(std::memory_order_relaxed);
-    std::string raw_buffer;
-    bool dirty = false;
 
     {
         std::lock_guard<std::mutex> lock(m_output_mutex);
@@ -1366,22 +1478,13 @@ bool AIEngine::get_output_text_if_dirty(std::string& out_text, uint64_t& inout_r
 
         m_output_dirty = false;
         inout_rev = m_output_revision;
-        raw_buffer = m_output_buffer;
-        dirty = true;
+        out_text.assign(m_output_buffer.data(), m_output_buffer.size());
     }
 
-    if (dirty) {
-        if (is_q3 || raw_buffer.find("<think>") != std::string::npos) {
-            std::string clean = sanitize_thinking_output(raw_buffer);
-            out_text.assign(clean.data(), clean.size());
-        }
-        else {
-            out_text.assign(raw_buffer.data(), raw_buffer.size());
-        }
-        return true;
+    if (is_q3 || out_text.find("<think>") != std::string::npos) {
+        out_text = sanitize_thinking_output(out_text);
     }
-
-    return false;
+    return true;
 }
 
 std::string AIEngine::get_output_text() {

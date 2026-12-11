@@ -105,7 +105,7 @@ namespace {
         if (str->capacity() < 64) {
             str->reserve(64);
         }
-        flags |= ImGuiInputTextFlags_CallbackResize;
+        flags |= ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_WordWrap;
         InputTextCallback_UserData cb_user_data{ str, nullptr, nullptr };
         return ImGui::InputTextMultiline(
             label,
@@ -127,7 +127,7 @@ namespace {
         if (str->capacity() < 64) {
             str->reserve(64);
         }
-        flags |= ImGuiInputTextFlags_CallbackResize;
+        flags |= ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_WordWrap;
         InputTextCallback_UserData cb_user_data{ str, nullptr, nullptr };
         return ImGui::InputTextWithHint(
             label,
@@ -278,6 +278,7 @@ void AppUI::start_epub_format_translation() {
 
 void AppUI::scan_available_models() {
     m_available_models.clear();
+    m_available_model_ptrs.clear();
 
     const std::vector<std::string> search_paths = { "models", "." };
     for (const auto& sp : search_paths) {
@@ -291,6 +292,11 @@ void AppUI::scan_available_models() {
                 }
             }
         }
+    }
+
+    m_available_model_ptrs.reserve(m_available_models.size());
+    for (const auto& m : m_available_models) {
+        m_available_model_ptrs.push_back(m.c_str());
     }
 }
 
@@ -408,20 +414,26 @@ void AppUI::rebuild_diff_tokens() {
     size_t i = 0, j = 0;
     while (i < n && j < m) {
         if (a[i] == b[j]) {
-            m_diff_tokens.push_back({ DiffToken::Same, a[i] });
+            m_diff_tokens.push_back({ DiffToken::Same, a[i], a[i] });
             ++i; ++j;
         }
         else if (dp[idx(i + 1, j)] >= dp[idx(i, j + 1)]) {
-            m_diff_tokens.push_back({ DiffToken::Removed, a[i] });
+            m_diff_tokens.push_back({ DiffToken::Removed, a[i], "[-" + a[i] + "]" });
             ++i;
         }
         else {
-            m_diff_tokens.push_back({ DiffToken::Added, b[j] });
+            m_diff_tokens.push_back({ DiffToken::Added, b[j], "[+" + b[j] + "]" });
             ++j;
         }
     }
-    while (i < n) m_diff_tokens.push_back({ DiffToken::Removed, a[i++] });
-    while (j < m) m_diff_tokens.push_back({ DiffToken::Added, b[j++] });
+    while (i < n) {
+        m_diff_tokens.push_back({ DiffToken::Removed, a[i], "[-" + a[i] + "]" });
+        ++i;
+    }
+    while (j < m) {
+        m_diff_tokens.push_back({ DiffToken::Added, b[j], "[+" + b[j] + "]" });
+        ++j;
+    }
     m_diff_computed_revision = m_output_revision;
 }
 
@@ -544,8 +556,15 @@ void AppUI::dispatch_ai_task(AITaskMode mode, bool is_retry) {
 
     m_last_task_mode = mode;
 
+    if (ImGui::GetCurrentContext()) {
+        ImGui::ClearActiveID();
+    }
     m_output_text.clear();
+    if (m_output_text.capacity() > 1048576) {
+        m_output_text.shrink_to_fit();
+    }
     m_output_revision = 0;
+    m_reset_output_scroll = true;
 
     if (m_engine->start_task(m_input_text, opts)) {
         m_status_msg = is_retry ? "Retrying with boosted sampling temperature..." : "Running AI task...";
@@ -660,6 +679,16 @@ void AppUI::render() {
 
     bool is_generating = m_engine->is_generating();
     bool just_finished = m_was_generating && !is_generating;
+
+    if (just_finished && !m_is_headless_epub_task) {
+        // Re-check after observing !is_generating so final tokens/sanitization are never missed
+        if (m_engine->get_output_text_if_dirty(m_output_text, m_output_revision)) {
+            output_updated = true;
+        }
+        if (ImGui::GetCurrentContext()) {
+            ImGui::ClearActiveID();
+        }
+    }
 
     if (output_updated) {
         m_cached_output_chars = m_output_text.size();
@@ -981,12 +1010,8 @@ void AppUI::render_header_panel() {
         ImGui::TextColored(ImVec4(0.9f, 0.3f, 0.2f, 1.0f), "No .gguf models found!");
     }
     else {
-        std::vector<const char*> model_ptrs;
-        model_ptrs.reserve(m_available_models.size());
-        for (const auto& m : m_available_models) model_ptrs.push_back(m.c_str());
-
         int prev_idx = m_selected_model_idx;
-        if (ImGui::Combo("Active Model##HeaderModelCombo", &m_selected_model_idx, model_ptrs.data(), static_cast<int>(model_ptrs.size()))) {
+        if (ImGui::Combo("Active Model##HeaderModelCombo", &m_selected_model_idx, m_available_model_ptrs.data(), static_cast<int>(m_available_model_ptrs.size()))) {
             if (m_selected_model_idx != prev_idx && !m_available_models.empty()) {
                 if (m_engine->load_model_async(m_available_models[m_selected_model_idx], static_cast<uint32_t>(m_ctx_size))) {
                     m_in_lang_idx = 0;
@@ -1332,16 +1357,14 @@ void AppUI::render_inline_diff_view() {
 
     for (const auto& tok : m_diff_tokens) {
         ImVec4 col = ImVec4(0.90f, 0.92f, 0.96f, 1.0f);
-        std::string label = tok.text;
         if (tok.type == DiffToken::Removed) {
             col = ImVec4(0.98f, 0.38f, 0.38f, 1.0f);
-            label = "[-" + tok.text + "]";
         }
         else if (tok.type == DiffToken::Added) {
             col = ImVec4(0.30f, 0.92f, 0.52f, 1.0f);
-            label = "[+" + tok.text + "]";
         }
 
+        const std::string& label = tok.display_label.empty() ? tok.text : tok.display_label;
         float tok_w = ImGui::CalcTextSize(label.c_str()).x + 8.0f;
         if (cur_line_w + tok_w > wrap_width && cur_line_w > 0.0f) {
             cur_line_w = 0.0f;
@@ -1459,6 +1482,10 @@ void AppUI::render_text_editors_panel() {
         ImGui::EndChild();
     }
     else {
+        if (m_reset_output_scroll) {
+            ImGui::SetNextWindowScroll(ImVec2(0.0f, 0.0f));
+            m_reset_output_scroll = false;
+        }
         InputTextMultilineStdString(
             "##OutputText",
             &m_output_text,
@@ -1499,11 +1526,14 @@ void AppUI::render_status_bar() {
 
 
 void AppUI::apply_dynamic_theme() {
-    ImGuiStyle& style = ImGui::GetStyle();
-    ImVec4* colors = style.Colors;
-
     bool model_loaded = m_engine->is_model_loaded();
     bool is_cpu = model_loaded && !m_engine->is_using_gpu();
+    int theme_mode = is_cpu ? 1 : 0;
+    if (theme_mode == m_last_theme_mode) return;
+    m_last_theme_mode = theme_mode;
+
+    ImGuiStyle& style = ImGui::GetStyle();
+    ImVec4* colors = style.Colors;
 
     if (is_cpu) {
         // --- RED THEME FOR CPU SLOW MODE ---

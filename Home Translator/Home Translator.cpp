@@ -50,7 +50,8 @@ namespace {
         const ImWchar* ranges
     ) {
         for (const auto& path : candidates) {
-            if (fs::exists(path)) {
+            std::error_code ec;
+            if (fs::exists(path, ec) && !ec) {
                 io.Fonts->AddFontFromFileTTF(path.c_str(), size, cfg, ranges);
                 return true;
             }
@@ -429,6 +430,10 @@ int main(int argc, char** argv) {
                 event.type == SDL_EVENT_RENDER_TARGETS_RESET) {
                 ImGui_ImplSDLRenderer3_DestroyDeviceObjects();
                 ImGui_ImplSDLRenderer3_CreateDeviceObjects();
+            }
+            if (event.type == SDL_EVENT_RENDER_DEVICE_LOST) {
+                std::fprintf(stderr, "Fatal: GPU device lost (out of VRAM or driver reset).\n");
+                running = false;
             }
         }
 
