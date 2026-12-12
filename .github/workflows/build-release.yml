@@ -5,9 +5,11 @@ on:
     branches: [ main ]
     tags: [ 'v*' ]
   workflow_dispatch:
+  repository_dispatch:
+    types: [libinfer-released]
   schedule:
-    # Weekly rebuild to pick up latest libinfer releases automatically
-    - cron: '0 6 * * 1'
+    # Daily rebuild to pick up latest libinfer releases automatically
+    - cron: '0 6 * * *'
 
 permissions:
   contents: write
@@ -119,7 +121,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release (latest)
     needs: build
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Download all platform zips

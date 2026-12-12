@@ -35,7 +35,7 @@ namespace fs = std::filesystem;
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_sdlrenderer3.h>
 
-#include "infer.h"
+#include <infer.h>
 #include "doc_parser.h"
 #include "ai_engine.h"
 #include "app_ui.h"

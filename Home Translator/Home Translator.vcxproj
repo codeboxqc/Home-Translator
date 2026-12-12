@@ -76,6 +76,7 @@
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32;_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ConformanceMode>true</ConformanceMode>
     </ClCompile>
     <Link>
@@ -90,6 +91,7 @@
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ConformanceMode>true</ConformanceMode>
     </ClCompile>
     <Link>
@@ -102,6 +104,7 @@
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
     </ClCompile>
@@ -117,6 +120,7 @@
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
@@ -180,6 +184,10 @@
     <Copy Condition="'$(_HasLocalLibinferBuild)'=='true' and !Exists('$(_LibinferBuildDir)\Release\infer.lib') and Exists('$(_LibinferBuildDir)\infer.lib')"
           SourceFiles="$(_LibinferBuildDir)\infer.lib"
           DestinationFolder="$(ProjectDir)" SkipUnchangedFiles="true" />
+
+    <!-- Download staged libinfer bundle if neither local build nor staged bundle is present -->
+    <Exec Condition="'$(_HasLocalLibinferBuild)'!='true' and (!Exists('$(_LibinferStageDir)\infer.h') or !Exists('$(_LibinferStageDir)\infer.lib') or !Exists('$(_LibinferStageDir)\infer.dll')) and Exists('$(SolutionDir)update_libinfer.ps1')"
+          Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)update_libinfer.ps1&quot;" />
 
     <!-- Otherwise sync infer.h and infer.lib from staged bundle folder if present -->
     <Copy Condition="'$(_HasLocalLibinferBuild)'!='true' and Exists('$(_LibinferStageDir)\infer.h')"

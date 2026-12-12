@@ -5,7 +5,7 @@
 #ifndef AI_ENGINE_H
 #define AI_ENGINE_H
 
-#include "infer.h"
+#include <infer.h>
 #include "epub.h"
 
 #include <atomic>
