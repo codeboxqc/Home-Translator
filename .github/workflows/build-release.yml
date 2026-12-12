@@ -62,7 +62,7 @@ jobs:
             build-essential cmake pkg-config zip unzip tar curl ninja-build \
             libcurl4-openssl-dev libzip-dev \
             libx11-dev libxext-dev libxrandr-dev libxinerama-dev \
-            libxcursor-dev libxi-dev libxfixes-dev libxss-dev \
+            libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev \
             libwayland-dev libxkbcommon-dev libdbus-1-dev \
             libgl-dev libegl-dev libudev-dev
 
