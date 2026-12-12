@@ -217,7 +217,7 @@ bool AIEngine::load_model_async(const std::string& model_path, uint32_t requeste
     m_is_loading_model.store(true, std::memory_order_release);
     clear_error();
 
-    uint32_t safe_ctx = (requested_ctx == 0) ? 4096u : std::clamp(requested_ctx, 512u, 32768u);
+    uint32_t safe_ctx = (requested_ctx == 0) ? 0u : std::clamp(requested_ctx, 512u, 32768u);
 
     m_model_load_thread = std::thread([this, model_path, safe_ctx]() {
         struct LoadFlagGuard {
@@ -250,53 +250,37 @@ bool AIEngine::load_model_async(const std::string& model_path, uint32_t requeste
 
             (void)infer_memory_clear(ctx);
 
-            struct LoadAttempt {
-                uint32_t ctx_size;
-                int32_t  gpu_layers;
-            };
-            const LoadAttempt attempts[] = {
-                { safe_ctx, -1 },
-                { 2048u,    27 },
-                { 2048u,    25 },
-                { 2048u,    18 },
-                { 2048u,    10 },
-                { 2048u,     0 }
-            };
-
-            infer_model_params mparams = infer_model_default_params();
-            mparams.struct_size = sizeof(infer_model_params);
-            mparams.use_mmap = true;
-            mparams.flash_attn = true;
-            mparams.kv_type_k = INFER_KV_TYPE_F16;
-            mparams.kv_type_v = INFER_KV_TYPE_F16;
+            // Use libinfer v2.4.0 hardware-aware GGUF planner (auto-detects CPU, RAM, GPU, VRAM,
+            // Flash Attention, optimal batch size, KV quantization, and safe GPU layer offloading).
+            infer_model_params mparams = infer_recommend_model_params(model_path.c_str(), INFER_PROFILE_BALANCED);
+            if (safe_ctx > 0) {
+                mparams.requested_ctx = safe_ctx;
+            }
             mparams.allow_ctx_reduction = true;
+            mparams.allow_gpu_layer_reduction = true;
 
-            bool success = false;
-            bool used_gpu = false;
+            bool success = infer_load_model_ex(ctx, model_path.c_str(), &mparams);
             std::string last_load_err;
 
-            for (const auto& attempt : attempts) {
-                if (m_abort_load.load(std::memory_order_acquire) || m_shutting_down.load(std::memory_order_acquire)) {
-                    break;
-                }
-
-                mparams.requested_ctx = attempt.ctx_size;
-                mparams.n_gpu_layers = attempt.gpu_layers;
-
-                success = infer_load_model_ex(ctx, model_path.c_str(), &mparams);
-                if (success) {
-                    used_gpu = (attempt.gpu_layers != 0);
-                    break;
-                }
-
+            if (!success && !m_abort_load.load(std::memory_order_acquire) && !m_shutting_down.load(std::memory_order_acquire)) {
                 char err_buf[512] = { 0 };
                 infer_get_last_error(ctx, err_buf, sizeof(err_buf));
                 last_load_err = err_buf;
 
-                // Do not retry VRAM fallbacks for corrupted/unreadable GGUF files
-                if (last_load_err.find("Failed to open or read model file") != std::string::npos ||
-                    last_load_err.find("Failed to load model from path") != std::string::npos) {
-                    break;
+                const bool is_file_error =
+                    (last_load_err.find("Failed to open or read model file") != std::string::npos ||
+                     last_load_err.find("Failed to load model from path") != std::string::npos);
+
+                // Fallback to CPU-only if GPU/hybrid loading failed and file itself is valid
+                if (!is_file_error && mparams.n_gpu_layers != 0) {
+                    mparams.n_gpu_layers = 0;
+                    mparams.requested_ctx = (safe_ctx > 0) ? std::min<uint32_t>(safe_ctx, 2048u) : 2048u;
+                    success = infer_load_model_ex(ctx, model_path.c_str(), &mparams);
+                    if (!success) {
+                        char err_buf2[512] = { 0 };
+                        infer_get_last_error(ctx, err_buf2, sizeof(err_buf2));
+                        last_load_err = err_buf2;
+                    }
                 }
             }
 
@@ -320,6 +304,12 @@ bool AIEngine::load_model_async(const std::string& model_path, uint32_t requeste
             }
             else {
                 m_model_size_bytes.store(fsize, std::memory_order_relaxed);
+
+                infer_model_info info{};
+                info.struct_size = sizeof(infer_model_info);
+                const bool have_info = infer_get_model_info(ctx, &info);
+                const bool used_gpu = have_info && (info.n_gpu_layers_active > 0) &&
+                                      (std::strcmp(info.backend_name, "CPU") != 0);
                 m_is_using_gpu.store(used_gpu, std::memory_order_relaxed);
 
                 infer_sampler_params params = infer_sampler_default_params();
@@ -344,9 +334,7 @@ bool AIEngine::load_model_async(const std::string& model_path, uint32_t requeste
                     };
                     (void)infer_set_stop_sequences(ctx, s_default_stops, sizeof(s_default_stops) / sizeof(s_default_stops[0]));
 
-                    infer_model_info info{};
-                    info.struct_size = sizeof(infer_model_info);
-                    if (infer_get_model_info(ctx, &info) && info.n_ctx_active > 0) {
+                    if (have_info && info.n_ctx_active > 0) {
                         m_active_ctx.store(info.n_ctx_active, std::memory_order_relaxed);
                     }
                     {

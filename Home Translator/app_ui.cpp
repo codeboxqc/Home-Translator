@@ -162,6 +162,35 @@ namespace {
         return fs::exists("models/" + filename, ec1) || fs::exists(filename, ec2);
     }
 
+    bool iequals_ascii(const std::string& a, const std::string& b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (std::tolower(static_cast<unsigned char>(a[i])) !=
+                std::tolower(static_cast<unsigned char>(b[i]))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool is_gguf_extension(const fs::path& p) {
+        auto u8 = p.extension().u8string();
+        std::string ext(reinterpret_cast<const char*>(u8.data()), u8.size());
+        return iequals_ascii(ext, ".gguf");
+    }
+
+    bool is_default_preset_model(const std::string& model_path) {
+        auto u8 = path_from_utf8_ui(model_path).filename().u8string();
+        std::string fname(reinterpret_cast<const char*>(u8.data()), u8.size());
+        const auto& presets = ModelDownloader::get_presets();
+        for (const auto& p : presets) {
+            if (iequals_ascii(fname, p.filename)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void open_url(const std::string& url) {
         SDL_OpenURL(url.c_str());
     }
@@ -190,6 +219,24 @@ AppUI::AppUI(AIEngine* engine) : m_engine(engine) {
     m_input_text.reserve(16384);
     m_output_text.reserve(16384);
     scan_available_models();
+
+    // Prefer any user-provided custom .gguf model over the 3 default presets
+    int custom_idx = -1;
+    fs::file_time_type newest_custom_time{};
+    for (size_t i = 0; i < m_available_models.size(); ++i) {
+        if (!is_default_preset_model(m_available_models[i])) {
+            std::error_code ec;
+            auto mtime = fs::last_write_time(path_from_utf8_ui(m_available_models[i]), ec);
+            if (custom_idx == -1 || (!ec && mtime > newest_custom_time)) {
+                custom_idx = static_cast<int>(i);
+                if (!ec) newest_custom_time = mtime;
+            }
+        }
+    }
+    if (custom_idx >= 0) {
+        m_selected_model_idx = custom_idx;
+    }
+
     update_active_languages();
 
     int installed_presets = count_installed_official_presets();
@@ -200,11 +247,16 @@ AppUI::AppUI(AIEngine* engine) : m_engine(engine) {
         m_status_is_error = false;
     }
     else {
-        m_engine->load_model_async(m_available_models[0], static_cast<uint32_t>(m_ctx_size));
+        m_engine->load_model_async(m_available_models[m_selected_model_idx], static_cast<uint32_t>(m_ctx_size));
         m_show_download_window = false;
-        m_status_msg = (installed_presets < 3)
-            ? "Model initialized in background. Additional presets available in 'Models'."
-            : "All models present. Ready.";
+        if (custom_idx >= 0) {
+            m_status_msg = "Auto-selected custom GGUF model: " + m_available_models[m_selected_model_idx];
+        }
+        else {
+            m_status_msg = (installed_presets < 3)
+                ? "Model initialized in background. Additional presets available in 'Models'."
+                : "All models present. Ready.";
+        }
         m_status_is_error = false;
     }
 }
@@ -287,7 +339,7 @@ void AppUI::scan_available_models() {
             for (const auto& entry : fs::directory_iterator(sp, ec)) {
                 if (ec) break;
                 std::error_code entry_ec;
-                if (entry.is_regular_file(entry_ec) && !entry_ec && entry.path().extension() == ".gguf") {
+                if (entry.is_regular_file(entry_ec) && !entry_ec && is_gguf_extension(entry.path())) {
                     m_available_models.push_back(utf8_from_path_ui(entry.path()));
                 }
             }
@@ -439,6 +491,37 @@ void AppUI::rebuild_diff_tokens() {
 
 void AppUI::handle_file_drop(const char* dropped_filepath) {
     if (!dropped_filepath) return;
+
+    fs::path dropped_p = path_from_utf8_ui(dropped_filepath);
+    if (is_gguf_extension(dropped_p)) {
+        if (m_engine->is_generating() || m_engine->is_loading_model()) {
+            m_status_msg = "Engine is busy. Wait before switching models.";
+            m_status_is_error = true;
+            return;
+        }
+        std::string dropped_str(dropped_filepath);
+        auto it = std::find(m_available_models.begin(), m_available_models.end(), dropped_str);
+        int target_idx = -1;
+        if (it != m_available_models.end()) {
+            target_idx = static_cast<int>(std::distance(m_available_models.begin(), it));
+        }
+        else {
+            m_available_models.push_back(dropped_str);
+            m_available_model_ptrs.push_back(m_available_models.back().c_str());
+            target_idx = static_cast<int>(m_available_models.size() - 1);
+        }
+        if (m_engine->load_model_async(dropped_str, static_cast<uint32_t>(m_ctx_size))) {
+            m_selected_model_idx = target_idx;
+            update_active_languages();
+            m_status_msg = "Loading dropped GGUF model: " + dropped_str;
+            m_status_is_error = false;
+        }
+        else {
+            m_status_msg = m_engine->get_last_error();
+            m_status_is_error = true;
+        }
+        return;
+    }
 
     if (m_file_load_in_progress.load(std::memory_order_acquire) ||
         m_file_load_pending.load(std::memory_order_acquire)) {
@@ -598,6 +681,71 @@ void AppUI::render() {
     apply_dynamic_theme();
 
     double now = ImGui::GetTime();
+
+    // Periodically auto-detect new .gguf files added to models/ or working folder
+    if (!m_downloader.is_downloading() && !m_engine->is_generating() && !m_engine->is_loading_model() &&
+        (now - m_last_model_scan_time > 2.0)) {
+        m_last_model_scan_time = now;
+
+        std::string prev_selected;
+        if (!m_available_models.empty() &&
+            m_selected_model_idx >= 0 &&
+            m_selected_model_idx < static_cast<int>(m_available_models.size())) {
+            prev_selected = m_available_models[m_selected_model_idx];
+        }
+
+        std::vector<std::string> prev_models = m_available_models;
+        scan_available_models();
+
+        std::string new_custom_model;
+        for (const auto& m : m_available_models) {
+            if (!is_default_preset_model(m) &&
+                std::find(prev_models.begin(), prev_models.end(), m) == prev_models.end()) {
+                new_custom_model = m;
+                break;
+            }
+        }
+
+        if (!new_custom_model.empty()) {
+            std::error_code sz_ec;
+            uintmax_t sz = fs::file_size(path_from_utf8_ui(new_custom_model), sz_ec);
+            if (!sz_ec && sz >= 24) {
+                if (m_pending_new_model_path != new_custom_model || m_pending_new_model_size != sz) {
+                    // File appeared or is still growing; wait one scan cycle before loading
+                    m_pending_new_model_path = new_custom_model;
+                    m_pending_new_model_size = sz;
+                    m_available_models = std::move(prev_models);
+                    m_available_model_ptrs.clear();
+                    m_available_model_ptrs.reserve(m_available_models.size());
+                    for (const auto& m : m_available_models) {
+                        m_available_model_ptrs.push_back(m.c_str());
+                    }
+                }
+                else {
+                    m_pending_new_model_path.clear();
+                    m_pending_new_model_size = 0;
+                    auto it = std::find(m_available_models.begin(), m_available_models.end(), new_custom_model);
+                    if (it != m_available_models.end()) {
+                        m_selected_model_idx = static_cast<int>(std::distance(m_available_models.begin(), it));
+                        update_active_languages();
+                        if (m_engine->load_model_async(new_custom_model, static_cast<uint32_t>(m_ctx_size))) {
+                            m_status_msg = "Auto-detected and loading custom GGUF model: " + new_custom_model;
+                            m_status_is_error = false;
+                        }
+                    }
+                }
+            }
+        }
+        else if (!prev_selected.empty()) {
+            auto it = std::find(m_available_models.begin(), m_available_models.end(), prev_selected);
+            if (it != m_available_models.end()) {
+                m_selected_model_idx = static_cast<int>(std::distance(m_available_models.begin(), it));
+            }
+            else if (!m_available_models.empty()) {
+                m_selected_model_idx = 0;
+            }
+        }
+    }
 
     // FIX: Scoped block for m_file_load_mutex locks and unlocks immediately, removing C26110 & C26117
     if (m_file_load_pending.load()) {

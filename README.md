@@ -73,9 +73,10 @@ Ensure you have the following installed on your system:
 - **C++17 Compatible Compiler** (MSVC 2019+, GCC 9+, or Clang 10+)
 - **CMake** (v3.16 or higher)
 - **SDL3** (Simple DirectMedia Layer v3)
-- **OpenGL 3.3+** development libraries
 - **libcurl** (for the model downloader)
-- **libinfer / llama.cpp / ggml** backend binaries
+- **libzip** (for EPUB parsing/export)
+- **Dear ImGui** (automatically fetched by CMake if not provided by vcpkg)
+- **libinfer** backend binaries (automatically downloaded by CMake for Windows x64/ARM64, Linux x64/ARM64, and macOS ARM64)
 
 ---
 
@@ -84,27 +85,45 @@ Ensure you have the following installed on your system:
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/codeboxqc/libinfer.git
-cd libinfer
+git clone https://github.com/codeboxqc/Home-Translator.git
+cd Home-Translator
 ```
 
 ### 2. Build with CMake
 
-#### On Linux / macOS:
+#### On Linux (x64 & ARM64):
 
+Install dependencies (Ubuntu/Debian example):
 ```bash
-mkdir build && cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release
-make -j$(nproc)
+sudo apt-get update
+sudo apt-get install -y build-essential cmake pkg-config libsdl3-dev libcurl4-openssl-dev libzip-dev
 ```
 
-#### On Windows (Visual Studio / MSVC):
+Build:
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+```
 
+#### On macOS (ARM64):
+
+```bash
+brew install cmake sdl3 curl libzip
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+```
+
+#### On Windows (Visual Studio / MSVC + vcpkg, x64 or ARM64):
+
+Install dependencies with vcpkg:
 ```cmd
-mkdir build
-cd build
-cmake .. -A x64
-cmake --build . --config Release
+vcpkg install sdl3 curl libzip imgui[sdl3-binding,sdl3-renderer-binding]
+```
+
+Build for Windows x64 (or use `-A ARM64` for Windows ARM64):
+```cmd
+cmake -B build -A x64 -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
+cmake --build build --config Release --parallel
 ```
 
 ---

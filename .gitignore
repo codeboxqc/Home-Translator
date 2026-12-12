@@ -1,0 +1,36 @@
+# Build directories
+build/
+out/
+x64/
+Win32/
+Debug/
+Release/
+.vs/
+
+# Compiled objects & binaries
+*.obj
+*.o
+*.pdb
+*.idb
+*.ilk
+*.iobj
+*.ipdb
+*.tlog
+*.log
+*.lastbuildstate
+*.recipe
+*.res
+*.FileListAbsolute.txt
+*.exe
+*.dll
+*.so
+*.so.*
+*.dylib
+
+# Runtime config & downloaded models
+imgui.ini
+Home Translator/imgui.ini
+Home Translator/models/*.gguf
+Home Translator/models/*.bin
+models/*.gguf
+models/*.bin

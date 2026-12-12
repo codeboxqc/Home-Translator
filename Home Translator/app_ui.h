@@ -114,6 +114,9 @@ private:
     size_t m_cached_output_chars{ 0 };
     size_t m_last_input_size{ 0 };
     double m_last_word_count_time{ 0.0 };
+    double m_last_model_scan_time{ 0.0 };
+    std::string m_pending_new_model_path;
+    uintmax_t m_pending_new_model_size{ 0 };
     bool m_was_generating{ false };
     bool m_was_loading_model{ false };
     int m_last_theme_mode{ -1 };
