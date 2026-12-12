@@ -97,13 +97,18 @@ if(NOT TARGET SDL3::SDL3)
     FetchContent_MakeAvailable(SDL3)
 endif()
 
-# libzip: try CMake config first (vcpkg / newer distros), fallback to pkg-config (Debian/Ubuntu/Alpine)
-find_package(libzip CONFIG QUIET)
-if(NOT TARGET libzip::zip)
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(LIBZIP REQUIRED IMPORTED_TARGET libzip)
+# libzip: on Unix prefer pkg-config to avoid Ubuntu/Debian libzip-targets.cmake missing-zipcmp bug;
+# on Windows (or if pkg-config is unavailable), use libzip CMake config (vcpkg).
+if(UNIX)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(LIBZIP QUIET IMPORTED_TARGET libzip)
+    endif()
+endif()
+if(TARGET PkgConfig::LIBZIP)
     set(HOME_TRANSLATOR_ZIP_TARGET PkgConfig::LIBZIP)
 else()
+    find_package(libzip CONFIG REQUIRED)
     set(HOME_TRANSLATOR_ZIP_TARGET libzip::zip)
 endif()
 
