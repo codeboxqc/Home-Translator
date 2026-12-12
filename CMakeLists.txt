@@ -219,6 +219,9 @@ elseif(APPLE)
     endif()
 else()
     target_link_libraries(HomeTranslator PRIVATE "${LIBINFER_DIR}/libinfer.so" ${CMAKE_DL_LIBS})
+    # Prevent static archives linked into the executable from exporting symbols
+    # that collide with system shared libraries (e.g., libssl.so.3 / libcurl.so.4).
+    target_link_options(HomeTranslator PRIVATE -Wl,--exclude-libs,ALL)
     set_target_properties(HomeTranslator PROPERTIES
         BUILD_RPATH "$ORIGIN"
         INSTALL_RPATH "$ORIGIN"
