@@ -113,11 +113,11 @@ if(TARGET imgui::imgui)
     set(HOME_TRANSLATOR_IMGUI_TARGET imgui::imgui)
 else()
     include(FetchContent)
-    message(STATUS "imgui CMake package not found; fetching Dear ImGui v1.91.9b...")
+    message(STATUS "imgui CMake package not found; fetching Dear ImGui v1.93.0...")
     FetchContent_Declare(
         imgui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git
-        GIT_TAG        v1.91.9b
+        GIT_TAG        v1.93.0
         GIT_SHALLOW    TRUE
     )
     FetchContent_MakeAvailable(imgui)
