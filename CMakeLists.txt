@@ -9,12 +9,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-# Compiler flags
-if(MSVC)
-    add_compile_options(/O2 /W3 /MP /utf-8)
-else()
-    add_compile_options(-O3 -Wall -Wextra -pthread)
-endif()
+# Compiler flags are scoped to HomeTranslator target below so FetchContent dependencies stay warning-free
 
 # --- Detect Target OS and Architecture for libinfer ---
 string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _proc_lower)
@@ -166,6 +161,12 @@ set_target_properties(HomeTranslator PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_CURRENT_BINARY_DIR}/dist"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_CURRENT_BINARY_DIR}/dist-debug"
 )
+
+if(MSVC)
+    target_compile_options(HomeTranslator PRIVATE /O2 /W3 /MP /utf-8)
+else()
+    target_compile_options(HomeTranslator PRIVATE -O3 -Wall -Wextra -pthread)
+endif()
 
 # Put LIBINFER_DIR first so the downloaded infer.h matches the downloaded libinfer binary
 target_include_directories(HomeTranslator PRIVATE
