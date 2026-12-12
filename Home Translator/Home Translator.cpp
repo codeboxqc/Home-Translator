@@ -328,6 +328,13 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
 
+    // Ensure relative paths ("models/", "fonts/", "imgui.ini") resolve to the
+    // application directory on Linux, macOS, and Windows regardless of launch CWD.
+    if (const char* base_path = SDL_GetBasePath()) {
+        std::error_code ec;
+        std::filesystem::current_path(base_path, ec);
+    }
+
     SDL_WindowFlags window_flags = static_cast<SDL_WindowFlags>(
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
         );
