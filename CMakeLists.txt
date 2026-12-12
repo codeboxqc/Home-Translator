@@ -204,19 +204,24 @@ elseif(APPLE)
         BUILD_RPATH "@executable_path"
         INSTALL_RPATH "@executable_path"
     )
-    add_custom_command(TARGET HomeTranslator POST_BUILD
-        COMMAND sh -c "cp -a \"${LIBINFER_DIR}\"/*.dylib \"$<TARGET_FILE_DIR:HomeTranslator>/\" 2>/dev/null || true"
-        COMMAND sh -c "cp -a \"${LIBINFER_DIR}\"/*.so \"$<TARGET_FILE_DIR:HomeTranslator>/\" 2>/dev/null || true"
-    )
+    file(GLOB LIBINFER_MACOS_LIBS "${LIBINFER_DIR}/*.dylib" "${LIBINFER_DIR}/*.so*")
+    if(LIBINFER_MACOS_LIBS)
+        add_custom_command(TARGET HomeTranslator POST_BUILD
+            COMMAND cp -a ${LIBINFER_MACOS_LIBS} "$<TARGET_FILE_DIR:HomeTranslator>/"
+        )
+    endif()
 else()
     target_link_libraries(HomeTranslator PRIVATE "${LIBINFER_DIR}/libinfer.so" ${CMAKE_DL_LIBS})
     set_target_properties(HomeTranslator PROPERTIES
         BUILD_RPATH "$ORIGIN"
         INSTALL_RPATH "$ORIGIN"
     )
-    add_custom_command(TARGET HomeTranslator POST_BUILD
-        COMMAND sh -c "cp -a \"${LIBINFER_DIR}\"/*.so* \"$<TARGET_FILE_DIR:HomeTranslator>/\" 2>/dev/null || true"
-    )
+    file(GLOB LIBINFER_LINUX_LIBS "${LIBINFER_DIR}/*.so*")
+    if(LIBINFER_LINUX_LIBS)
+        add_custom_command(TARGET HomeTranslator POST_BUILD
+            COMMAND cp -a ${LIBINFER_LINUX_LIBS} "$<TARGET_FILE_DIR:HomeTranslator>/"
+        )
+    endif()
     foreach(_backend_dir cuda vulkan)
         if(EXISTS "${LIBINFER_DIR}/${_backend_dir}")
             add_custom_command(TARGET HomeTranslator POST_BUILD
