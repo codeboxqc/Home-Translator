@@ -1,0 +1,135 @@
+name: Build & Release All Platforms
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+  schedule:
+    # Weekly rebuild to pick up latest libinfer releases automatically
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            triplet: x64-windows
+            cmake_args: -A x64
+            package_name: HomeTranslator-windows-x64
+
+          - name: Windows ARM64
+            os: windows-latest
+            triplet: arm64-windows
+            cmake_args: -A ARM64
+            package_name: HomeTranslator-windows-arm64
+
+          - name: Linux x64
+            os: ubuntu-24.04
+            triplet: x64-linux
+            cmake_args: -G Ninja -DCMAKE_BUILD_TYPE=Release
+            package_name: HomeTranslator-linux-x64
+
+          - name: Linux ARM64
+            os: ubuntu-24.04-arm
+            triplet: arm64-linux
+            cmake_args: -G Ninja -DCMAKE_BUILD_TYPE=Release
+            package_name: HomeTranslator-linux-arm64
+
+          - name: macOS ARM64
+            os: macos-latest
+            triplet: arm64-osx
+            cmake_args: -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+            package_name: HomeTranslator-macos-arm64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config zip unzip tar curl ninja-build \
+            libx11-dev libxext-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev libxfixes-dev libxss-dev \
+            libwayland-dev libxkbcommon-dev libdbus-1-dev \
+            libgl-dev libegl-dev libudev-dev
+
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install ninja pkg-config
+
+      - name: Setup vcpkg & dependencies
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: '0e5030f583a5427123cd3b714255e5ae62faa3ba'
+          runVcpkgFormatString: 'install --triplet ${{ matrix.triplet }}'
+
+      - name: Configure CMake (always downloads latest libinfer)
+        run: >
+          cmake -B build
+          ${{ matrix.cmake_args }}
+          -DCMAKE_TOOLCHAIN_FILE="${{ env.VCPKG_ROOT }}/scripts/buildsystems/vcpkg.cmake"
+          -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }}
+
+      - name: Build Release
+        run: cmake --build build --config Release --parallel
+
+      - name: Package ready-to-run folder into zip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "release" | Out-Null
+          $stage = "release/${{ matrix.package_name }}"
+          Copy-Item "build/dist" $stage -Recurse -Force
+          Get-ChildItem $stage -Include *.pdb,*.exp,*.lib -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path $stage -DestinationPath "release/${{ matrix.package_name }}.zip" -Force
+
+      - name: Package ready-to-run folder into zip (Linux / macOS)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p release
+          cp -a build/dist "release/${{ matrix.package_name }}"
+          chmod +x "release/${{ matrix.package_name }}/Home Translator"
+          (cd release && zip -r -y "${{ matrix.package_name }}.zip" "${{ matrix.package_name }}")
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.package_name }}
+          path: release/${{ matrix.package_name }}.zip
+
+  publish-release:
+    name: Publish GitHub Release (latest)
+    needs: build
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform zips
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'Latest Auto-Build (All Platforms)' }}
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          files: artifacts/*.zip
+          body: |
+            Automated cross-platform builds of **Home Translator** bundled with the latest **libinfer** runtime libraries (`infer`, `llama`, `ggml`, `cuda`, `vulkan`).
+
+            Each `.zip` contains a self-contained, ready-to-run folder.

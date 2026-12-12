@@ -142,6 +142,9 @@ endif()
 
 set_target_properties(HomeTranslator PROPERTIES
     OUTPUT_NAME "Home Translator"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dist"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_CURRENT_BINARY_DIR}/dist"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_CURRENT_BINARY_DIR}/dist-debug"
 )
 
 # Put LIBINFER_DIR first so the downloaded infer.h matches the downloaded libinfer binary
